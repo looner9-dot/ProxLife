@@ -22,8 +22,10 @@ jobs:
           - runner: macos-15-intel
             arch: x86_64
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install build dependencies
@@ -44,7 +46,7 @@ jobs:
           curl -fsS http://127.0.0.1:18765/api/v1/health
           kill $pid || true
       - name: Upload DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ProxLife-macOS-${{ matrix.arch }}
           path: dist/*.dmg
@@ -54,8 +56,10 @@ jobs:
     name: Windows (x64)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install build dependencies
@@ -71,7 +75,7 @@ jobs:
           .\dist\ProxLife-mcp.exe --list-tools > $null
           Compress-Archive -Path "dist\ProxLife.exe","dist\ProxLife-mcp.exe" -DestinationPath "dist\ProxLife-$ver-Windows-x64.zip" -Force
       - name: Upload EXE
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ProxLife-Windows-x64
           path: dist/ProxLife-*-Windows-x64.zip
@@ -83,11 +87,11 @@ jobs:
     needs: [macos, windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           files: artifacts/*
