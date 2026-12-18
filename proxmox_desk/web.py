@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socketserver
 import stat
 import tempfile
 import threading
@@ -13,11 +14,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from proxmox_desk import __version__
+from proxmox_desk import agent_api
 from proxmox_desk.client import ProxmoxError
 from proxmox_desk.console_proxy import bridge, connect_upstream, handshake_response, stash, take
 from proxmox_desk.service import Desk
-from proxmox_desk.paths import bundle_root
+from proxmox_desk.paths import bundle_root, upload_dir
 from proxmox_desk.store import Store, StoreError, default_path
+from proxmox_desk.vault import default_vault
 
 ROOT = bundle_root()
 PAGE = ROOT / "static" / "index.html"
@@ -87,6 +90,10 @@ class DeskHandler(BaseHTTPRequestHandler):
 
     def _route(self, method: str) -> None:
         try:
+            host = (self.headers.get("Host") or "").strip()
+            if host and not _loopback_host(host):
+                self._json(403, {"error": "Host must be localhost"})
+                return
             parsed = urlparse(self.path)
             parts = [piece for piece in parsed.path.split("/") if piece]
             query = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
@@ -99,7 +106,32 @@ class DeskHandler(BaseHTTPRequestHandler):
                 self.log_message("сбой %s", exc)
             self._json(500, {"error": "внутренняя ошибка"})
 
+    def _base_url(self) -> str:
+        host = (self.headers.get("Host") or "").strip()
+        if not host:
+            host = f"127.0.0.1:{self.server.server_address[1]}"
+        return f"http://{host}"
+
     def _dispatch(self, method: str, parts: list[str], query: dict) -> None:
+        if parts[:2] == ["api", "v1"]:
+            if parts == ["api", "v1", "docs"] and method == "GET":
+                self._bytes(200, agent_api.docs_html(self._base_url()).encode("utf-8"), "text/html; charset=utf-8")
+                return
+            body = self._body() if method in ("POST", "PUT", "PATCH", "DELETE") else {}
+            factory = getattr(self.server, "desk_factory", None)
+            status, payload = agent_api.dispatch(
+                self.server.store,
+                method,
+                parts[2:],
+                query,
+                body,
+                self.headers,
+                self._base_url(),
+                desk_factory=factory,
+            )
+            extra = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+            self._json(status, payload, headers=extra)
+            return
         if parts == [] and method == "GET":
             self._page()
             return
@@ -135,7 +167,29 @@ class DeskHandler(BaseHTTPRequestHandler):
                 "secrets": shown,
                 "theme": self.server.store.theme(),
                 "lang": self.server.store.lang(),
+                "last_id": self.server.store.last_id(),
+                "vault": self.server.store.vault_kind(),
             })
+            return
+        if parts == ["api", "last-host"] and method == "POST":
+            self._json(200, {"id": self.server.store.set_last_id(str(self._body().get("id") or ""))})
+            return
+        if parts == ["api", "api-keys"] and method == "GET":
+            self._json(200, {"keys": self.server.store.list_api_keys(), "vault": self.server.store.vault_kind()})
+            return
+        if parts == ["api", "api-keys"] and method == "POST":
+            self._json(200, self.server.store.create_api_key(self._body().get("name")))
+            return
+        if len(parts) == 3 and parts[:2] == ["api", "api-keys"] and method == "DELETE":
+            self.server.store.revoke_api_key(parts[2])
+            self._json(200, {"ok": True})
+            return
+        if parts == ["api", "audit"] and method == "GET":
+            try:
+                limit = int(query.get("limit") or 100)
+            except (TypeError, ValueError):
+                limit = 100
+            self._json(200, {"entries": self.server.store.read_audit(limit)})
             return
         if parts == ["api", "theme"] and method == "PUT":
             self._json(200, {"theme": self.server.store.set_theme(self._body().get("theme"))})
@@ -169,6 +223,12 @@ class DeskHandler(BaseHTTPRequestHandler):
                 else:
                     rows = self.server.store.move(conn_id, str(body.get("dir") or ""))
                 self._json(200, {"connections": rows})
+                return
+            if tail == ["credentials"] and method == "GET":
+                if (self.headers.get("X-Proxlife-UI") or "") != "1":
+                    self._json(403, {"error": "только для локального интерфейса"})
+                    return
+                self._json(200, self.server.store.reveal(conn_id))
                 return
             saved = self.server.store.get(conn_id)
             desk = Desk(saved)
@@ -251,7 +311,7 @@ class DeskHandler(BaseHTTPRequestHandler):
             self._upload_path(conn_id)
             return
         length = int(self.headers.get("Content-Length") or 0)
-        folder = Path.home() / ".cache" / "proxmox-desk" / "upload"
+        folder = upload_dir()
         folder.mkdir(parents=True, exist_ok=True)
         try:
             folder.chmod(0o700)
@@ -368,15 +428,17 @@ class DeskHandler(BaseHTTPRequestHandler):
             text = text.replace('data-lang="ru"', f'data-lang="{lang}"', 1)
         self._bytes(200, text.encode(), "text/html; charset=utf-8")
 
-    def _json(self, status: int, payload: dict) -> None:
-        self._bytes(status, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+    def _json(self, status: int, payload: dict, headers: dict | None = None) -> None:
+        self._bytes(status, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8", headers=headers)
 
-    def _bytes(self, status: int, body: bytes, content_type: str) -> None:
+    def _bytes(self, status: int, body: bytes, content_type: str, headers: dict | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -781,11 +843,33 @@ def store_preview(body: dict) -> dict:
     return item
 
 
+def _loopback_host(host: str) -> bool:
+    name = host.strip().lower()
+    if name.startswith("["):
+        end = name.find("]")
+        return end > 0 and name[1:end] in ("::1", "0:0:0:0:0:0:0:1")
+    if ":" in name:
+        name = name.rsplit(":", 1)[0]
+    return name in ("127.0.0.1", "localhost", "::1")
+
+
+class _LocalServer(ThreadingHTTPServer):
+    """HTTPServer без обратного DNS на старте: на macOS getfqdn(127.0.0.1) ждёт mDNS."""
+
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "localhost"
+        self.server_port = self.server_address[1]
+
+
 def make_server(store: Store | None = None, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
     if host not in {"127.0.0.1", "localhost"}:
         raise ValueError("приложение слушает только этот компьютер")
-    httpd = ThreadingHTTPServer((host, port), DeskHandler)
-    httpd.store = store or Store()
+    httpd = _LocalServer((host, port), DeskHandler)
+    httpd.store = store or Store(vault=default_vault())
+    httpd.desk_factory = None
     return httpd
 
 

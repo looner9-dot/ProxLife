@@ -1,23 +1,34 @@
-"""Подключения, которые пользователь добавил сам.
+"""Подключения, ключи API агентов и журнал действий.
 
-Секрет лежит в ~/.local/share/proxmox-desk/connections.json.
-Права файла 600 там, где система их понимает.
-В ответах интерфейса секрета нет.
+Секрет Proxmox лежит в системном хранилище (Keychain на macOS, Credential Manager
+на Windows, secret-tool на Linux), а если его нет — в connections.json с правами 600.
+В ответах интерфейса секрета нет: он отдаётся только форме правки по отдельному запросу.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
+import sys
+import threading
+import time
 import uuid
 from pathlib import Path
+
+from proxmox_desk.paths import data_dir
 
 KINDS = {"cluster", "node", "pbs"}
 AUTHS = {"password", "token"}
 _USER = re.compile(r"^[^@\s]+@[^@\s]+$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
 _NAME = re.compile(r"^[^\r\n]{1,80}$")
+_KEY_NAME = re.compile(r"^[^\r\n]{1,60}$")
+_AUDIT_LOCK = threading.Lock()
+_AUDIT_MAX = 2 * 1024 * 1024
 
 
 class StoreError(Exception):
@@ -27,12 +38,14 @@ class StoreError(Exception):
 
 
 def default_path(platform: str | None = None) -> Path:
-    system = platform or os.name
-    if system == "nt":
-        root = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-        return Path(root) / "proxmox-desk" / "connections.json"
-    root = os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))
-    return Path(root) / "proxmox-desk" / "connections.json"
+    is_mac = sys.platform == "darwin" if platform is None else platform == "darwin"
+    if is_mac:
+        current = data_dir("darwin") / "connections.json"
+        legacy = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "proxmox-desk" / "connections.json"
+        if not current.exists() and legacy.exists():
+            return legacy
+        return current
+    return data_dir(platform) / "connections.json"
 
 
 def split_endpoint(host: str, port: int | None, kind: str) -> tuple[str, str, int]:
@@ -124,29 +137,127 @@ def _optional_port(value) -> int | None:
 
 
 def public(conn: dict) -> dict:
-    shown = {key: value for key, value in conn.items() if key != "secret"}
-    shown["has_secret"] = bool(conn.get("secret"))
+    shown = {
+        key: value
+        for key, value in conn.items()
+        if key not in ("secret", "secret_ref", "secret_store")
+    }
+    shown["has_secret"] = bool(conn.get("secret") or conn.get("secret_ref"))
     return shown
 
 
 class Store:
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, vault=None) -> None:
         self.path = Path(path) if path else default_path()
+        self.vault = vault
 
+    # --- служебное хранилище -------------------------------------------------
+    def _read(self) -> dict:
+        with self._lock() as held:
+            return self._load(held)
+
+    def _mutate(self, change) -> None:
+        with self._lock() as held:
+            data = self._load(held)
+            change(data)
+            self._write(data)
+
+    def _lock(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.path.parent, 0o700)
+        except OSError:
+            pass
+        handle = self.path.with_suffix(".lock").open("a+b")
+        return _FileLock(handle)
+
+    def _load(self, _held) -> dict:
+        if not self.path.exists():
+            return {"connections": []}
+        raw = self.path.read_text(encoding="utf-8")
+        if not raw.strip():
+            return {"connections": []}
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return {"connections": []}
+        if not isinstance(data, dict):
+            return {"connections": []}
+        rows = data.get("connections")
+        if not isinstance(rows, list):
+            data["connections"] = []
+        return data
+
+    def _write(self, data: dict) -> None:
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self.path)
+        os.chmod(self.path, 0o600)
+
+    # --- системное хранилище секретов ---------------------------------------
+    def vault_kind(self) -> str:
+        return getattr(self.vault, "kind", "file") if self.vault is not None else "file"
+
+    def _vault_account(self, conn_id: str) -> str:
+        return "connection:" + conn_id
+
+    def _protect_secret(self, item: dict) -> dict:
+        """Кладёт секрет в системное хранилище и убирает его из JSON, если можно."""
+        secret = item.get("secret") or ""
+        if self.vault is None or not secret:
+            return item
+        account = self._vault_account(item["id"])
+        try:
+            self.vault.set(account, secret)
+        except Exception:
+            # Хранилище недоступно (нет ключа, нет прав) — остаётся файл 600.
+            item.pop("secret_ref", None)
+            item["secret_store"] = "file"
+            return item
+        item.pop("secret", None)
+        item["secret_ref"] = account
+        item["secret_store"] = self.vault_kind()
+        return item
+
+    def _hydrate(self, row: dict) -> dict:
+        item = dict(row)
+        if not item.get("secret") and item.get("secret_ref") and self.vault is not None:
+            try:
+                found = self.vault.get(item["secret_ref"])
+            except Exception:
+                found = None
+            if found:
+                item["secret"] = found
+        return item
+
+    # --- подключения ---------------------------------------------------------
     def list(self) -> list[dict]:
         return [public(item) for item in self._read().get("connections", [])]
 
     def get(self, conn_id: str) -> dict:
         for item in self._read().get("connections", []):
             if item.get("id") == conn_id:
-                return item
+                return self._hydrate(item)
         raise StoreError("нет такого подключения", 404)
+
+    def reveal(self, conn_id: str) -> dict:
+        """Секрет для автозаполнения формы в локальном интерфейсе."""
+        item = self.get(conn_id)
+        return {
+            "secret": item.get("secret") or "",
+            "has_secret": bool(item.get("secret")),
+            "user": item.get("user") or "",
+            "auth": item.get("auth") or "password",
+            "storage": item.get("secret_store") or ("vault" if item.get("secret_ref") else "file"),
+        }
 
     def create(self, body: dict) -> dict:
         item = clean(body)
         if not item["secret"]:
             raise StoreError("нужен пароль" if item["auth"] == "password" else "нужен секрет токена")
         item["id"] = str(uuid.uuid4())
+        item = self._protect_secret(item)
 
         def add(data: dict) -> None:
             rows = data.setdefault("connections", [])
@@ -177,8 +288,14 @@ class Store:
         if not item["secret"]:
             if item["auth"] != current.get("auth"):
                 raise StoreError("для нового способа входа нужен секрет")
-            item["secret"] = current["secret"]
+            item["secret"] = current.get("secret") or ""
+            if not item["secret"] and self.vault is not None and current.get("secret_ref"):
+                try:
+                    item["secret"] = self.vault.get(current["secret_ref"]) or ""
+                except Exception:
+                    item["secret"] = ""
         item["id"] = conn_id
+        item = self._protect_secret(item)
         found = False
 
         def replace(data: dict) -> None:
@@ -242,6 +359,28 @@ class Store:
             raise StoreError("нет такого подключения", 404)
         return self.list()
 
+    def delete(self, conn_id: str) -> None:
+        found = False
+
+        def remove(data: dict) -> None:
+            nonlocal found
+            rows = data.get("connections", [])
+            kept = [row for row in rows if row.get("id") != conn_id]
+            found = len(kept) != len(rows)
+            data["connections"] = kept
+            if data.get("last_id") == conn_id:
+                data.pop("last_id", None)
+
+        self._mutate(remove)
+        if not found:
+            raise StoreError("нет такого подключения", 404)
+        if self.vault is not None:
+            try:
+                self.vault.delete(self._vault_account(conn_id))
+            except Exception:
+                pass
+
+    # --- настройки интерфейса -------------------------------------------------
     def theme(self) -> str:
         value = self._read().get("theme")
         return value if value in ("light", "dark") else "light"
@@ -270,62 +409,143 @@ class Store:
         self._mutate(change)
         return value
 
-    def delete(self, conn_id: str) -> None:
+    def last_id(self) -> str:
+        value = self._read().get("last_id")
+        if not isinstance(value, str) or not value:
+            return ""
+        rows = self._read().get("connections", [])
+        return value if any(row.get("id") == value for row in rows) else ""
+
+    def set_last_id(self, conn_id: str) -> str:
+        if conn_id:
+            self.get(conn_id)
+
+        def change(data: dict) -> None:
+            if conn_id:
+                data["last_id"] = conn_id
+            else:
+                data.pop("last_id", None)
+
+        self._mutate(change)
+        return conn_id or ""
+
+    # --- ключи API для ИИ-агентов --------------------------------------------
+    def create_api_key(self, name: object) -> dict:
+        label = str(name or "").strip()
+        if not _KEY_NAME.fullmatch(label):
+            raise StoreError("назовите ключ, до 60 знаков")
+        raw = "plx_" + secrets.token_urlsafe(32)
+        meta = {
+            "id": str(uuid.uuid4()),
+            "name": label,
+            "prefix": raw[:12],
+            "hash": hashlib.sha256(raw.encode()).hexdigest(),
+            "created": int(time.time()),
+            "last_used": 0,
+        }
+
+        def add(data: dict) -> None:
+            rows = data.setdefault("api_keys", [])
+            if len(rows) >= 100:
+                raise StoreError("уже сто ключей API")
+            rows.append(meta)
+
+        self._mutate(add)
+        shown = {key: value for key, value in meta.items() if key != "hash"}
+        return {**shown, "key": raw}
+
+    def list_api_keys(self) -> list[dict]:
+        rows = self._read().get("api_keys", [])
+        shown = []
+        for row in rows:
+            if isinstance(row, dict) and row.get("id"):
+                shown.append({key: value for key, value in row.items() if key != "hash"})
+        shown.sort(key=lambda item: item.get("created") or 0, reverse=True)
+        return shown
+
+    def revoke_api_key(self, key_id: str) -> None:
         found = False
 
         def remove(data: dict) -> None:
             nonlocal found
-            rows = data.get("connections", [])
-            kept = [row for row in rows if row.get("id") != conn_id]
+            rows = data.get("api_keys", [])
+            kept = [row for row in rows if row.get("id") != key_id]
             found = len(kept) != len(rows)
-            data["connections"] = kept
+            data["api_keys"] = kept
 
         self._mutate(remove)
         if not found:
-            raise StoreError("нет такого подключения", 404)
+            raise StoreError("нет такого ключа", 404)
 
-    def _read(self) -> dict:
-        with self._lock() as held:
-            return self._load(held)
+    def verify_api_key(self, token: str | None) -> dict | None:
+        if not isinstance(token, str) or not token.startswith("plx_") or len(token) > 200:
+            return None
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        found = None
+        for row in self._read().get("api_keys", []):
+            if not isinstance(row, dict):
+                continue
+            stored = str(row.get("hash") or "")
+            if stored and hmac.compare_digest(stored, digest):
+                found = {key: value for key, value in row.items() if key != "hash"}
+                break
+        if not found:
+            return None
+        now = int(time.time())
 
-    def _mutate(self, change) -> None:
-        with self._lock() as held:
-            data = self._load(held)
-            change(data)
-            self._write(data)
+        def touch(data: dict) -> None:
+            for row in data.get("api_keys", []):
+                if row.get("id") == found["id"]:
+                    row["last_used"] = now
 
-    def _lock(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            os.chmod(self.path.parent, 0o700)
+            self._mutate(touch)
+        except Exception:
+            pass
+        found["last_used"] = now
+        return found
+
+    # --- журнал действий агентов ---------------------------------------------
+    def audit_path(self) -> Path:
+        return self.path.with_name("api-audit.jsonl")
+
+    def append_audit(self, entry: dict) -> None:
+        try:
+            path = self.audit_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            line = json.dumps(entry, ensure_ascii=False) + "\n"
+            with _AUDIT_LOCK:
+                with path.open("a", encoding="utf-8") as handle:
+                    handle.write(line)
+                if path.stat().st_size > _AUDIT_MAX:
+                    os.replace(path, path.with_suffix(".jsonl.1"))
+                try:
+                    os.chmod(path, 0o600)
+                except OSError:
+                    pass
         except OSError:
             pass
-        handle = self.path.with_suffix(".lock").open("a+b")
-        return _FileLock(handle)
 
-    def _load(self, _held) -> dict:
-        if not self.path.exists():
-            return {"connections": []}
-        raw = self.path.read_text(encoding="utf-8")
-        if not raw.strip():
-            return {"connections": []}
+    def read_audit(self, limit: int = 100) -> list[dict]:
+        path = self.audit_path()
+        if not path.is_file():
+            return []
+        limit = max(1, min(int(limit or 100), 500))
         try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            return {"connections": []}
-        if not isinstance(data, dict):
-            return {"connections": []}
-        rows = data.get("connections")
-        if not isinstance(rows, list):
-            data["connections"] = []
-        return data
-
-    def _write(self, data: dict) -> None:
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.path)
-        os.chmod(self.path, 0o600)
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+        rows = []
+        for line in reversed(lines[-limit * 2 :]):
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict):
+                rows.append(value)
+            if len(rows) >= limit:
+                break
+        return rows
 
 
 class _FileLock:
