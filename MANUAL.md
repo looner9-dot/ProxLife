@@ -1,8 +1,6 @@
 # Proxlife
 
-Local desk for Proxmox VE and Proxmox Backup. Version 1.5.0. No default addresses. A cluster, a single server, and a Backup server are added by hand.
-
-Proxlife listens only on `127.0.0.1`. It does not open a port on the LAN or the internet. It talks to Proxmox from this computer, at the address on the connection card.
+Local desk for Proxmox VE and Proxmox Backup. Version 1.5.0.
 
 ## Folder
 
