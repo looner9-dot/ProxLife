@@ -172,11 +172,14 @@
   }
   #app.desk aside { overflow: hidden; }
   #app.desk .brand,
+  #app.desk .host-switch,
   #app.desk #add,
   #app.desk .prefs,
+  #app.desk .side-api,
   #app.desk .about-open { flex: none; }
   #app.desk #rail-list { flex: 1 1 auto; min-height: 0; overflow: auto; }
-  #app.desk .about-open { margin-top: auto; }
+  #app.desk .side-api { margin-top: auto; }
+  #app.desk .side-api + .about-open { margin-top: 0; }
   #app.desk .prefs { grid-template-columns: 1fr; }
   #app.desk main { padding: 18px 22px 32px; }
   #machines {
@@ -284,9 +287,37 @@
     overflow: hidden;
   }
   aside > .brand,
+  aside > .host-switch,
   aside > #add,
   aside > .prefs,
+  aside > .side-api,
   aside > .about-open { flex: none; }
+  .host-switch { display: flex; flex-direction: column; gap: 4px; padding: 0 2px; }
+  .host-switch span { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding-left: 4px; }
+  .host-switch select {
+    width: 100%;
+    height: 38px;
+    padding: 0 30px 0 10px;
+    border-radius: 10px;
+    background: var(--input);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 16px) 16px, calc(100% - 11px) 16px;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+  }
+  .host-switch select:disabled { opacity: .6; cursor: default; }
+  aside > .side-api { margin-top: auto; }
+  aside > .side-api + .about-open { margin-top: 0; }
+  #app.desk .side-api { margin-top: auto; }
+  #app.desk .side-api + .about-open { margin-top: 0; }
   .brand { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 0 6px; width: 100%; min-width: 0; max-width: 100%; }
   .logos { width: 100%; max-width: 100%; line-height: 0; }
   .logo { display: block; width: 100%; height: auto; max-height: 40px; object-fit: contain; object-position: left center; }
@@ -966,6 +997,25 @@
   }
   .about-links { display: flex; flex-direction: column; gap: 6px; align-items: center; }
   .about-links a { color: var(--accent); }
+  .secret-row { display: flex; gap: 8px; align-items: stretch; }
+  .secret-row input { flex: 1 1 auto; min-width: 0; }
+  .secret-row .btn { flex: none; height: 36px; }
+  #api-panel { z-index: 40; justify-content: center; align-items: center; }
+  #api-panel .api-sheet { width: min(680px, calc(100% - 32px)); max-height: calc(100vh - 48px); gap: 12px; }
+  .api-sheet h2 { margin: 0; }
+  .api-sheet h3 { margin: 8px 0 2px; font-size: 15px; }
+  .api-sheet p { margin: 0; color: var(--muted); line-height: 1.45; }
+  .api-sheet code, .api-sheet pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .api-sheet pre { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--input); border: 1px solid var(--line); overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+  .key-box { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); }
+  .key-box code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; -webkit-user-select: text; user-select: text; }
+  .key-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .key-row:last-child { border-bottom: 0; }
+  .key-row small { display: block; color: var(--muted); font-size: 12px; }
+  .key-form { display: flex; gap: 8px; }
+  .key-form input { flex: 1; min-width: 0; }
+  .api-links { display: flex; gap: 8px; flex-wrap: wrap; }
+  .api-links a { color: var(--accent); }
   .drawer, .sheet, .panel {
     background: var(--bg);
     border-left: 1px solid var(--line);
@@ -1306,6 +1356,10 @@
       </div>
       <span data-i18n="Proxmox VE и Backup">Proxmox VE и Backup</span>
     </div>
+    <div class="host-switch">
+      <span data-i18n="Хост Proxmox">Хост Proxmox</span>
+      <select id="host-select" aria-label="Proxmox host"></select>
+    </div>
     <div id="rail-list"></div>
     <button class="btn primary wide" id="add" type="button" data-i18n="Добавить">Добавить</button>
     <div class="prefs">
@@ -1319,6 +1373,9 @@
         <button class="theme-dark" type="button" data-theme="dark" data-i18n="Тёмная">Тёмная</button>
       </div>
     </div>
+    <button class="about-open side-api" id="api-open" type="button">
+      <span data-i18n="AI / API">AI / API</span>
+    </button>
     <button class="about-open" id="about-open" type="button">
       <span data-i18n="О программе">О программе</span>
     </button>
@@ -1353,7 +1410,13 @@
     </div>
     <label><span data-i18n="Пользователь">Пользователь</span><input id="f-user" type="text" required placeholder="root@pam" autocomplete="off"></label>
     <label id="token-row" hidden><span data-i18n="Имя токена">Имя токена</span><input id="f-token" type="text" placeholder="desk" autocomplete="off"></label>
-    <label id="secret-label"><span id="secret-name" data-i18n="Пароль">Пароль</span><input id="f-secret" type="password" autocomplete="new-password"></label>
+    <label id="secret-label"><span id="secret-name" data-i18n="Пароль">Пароль</span>
+      <div class="secret-row">
+        <input id="f-secret" type="password" autocomplete="new-password">
+        <button class="btn" id="secret-toggle" type="button" data-i18n="Показать">Показать</button>
+      </div>
+    </label>
+    <p class="hint" id="secret-saved" hidden></p>
     <p class="hint" id="secret-hint"></p>
     <p id="probe-result" class="hint"></p>
     <div class="actions">
@@ -1402,8 +1465,19 @@
       <a href="https://www.threads.net/@atom509" target="_blank" rel="noopener noreferrer">Threads · atom509</a>
     </div>
     <p class="hint" data-i18n="Код программы принадлежит автору. Копирование запрещено.">Код программы принадлежит автору. Копирование запрещено.</p>
+    <p class="hint">macOS / Windows port &amp; Agent API: <a href="https://github.com/onlinegill/ProxLife" target="_blank" rel="noopener noreferrer">onlinegill/ProxLife</a></p>
     <div class="actions">
       <button class="btn" id="about-close" type="button" data-i18n="Закрыть">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="api-panel" hidden>
+  <div class="sheet stack api-sheet" role="dialog" aria-modal="true">
+    <h2 data-i18n="AI / API">AI / API</h2>
+    <div id="api-body"></div>
+    <div class="actions">
+      <button class="btn" id="api-close" type="button" data-i18n="Закрыть">Закрыть</button>
     </div>
   </div>
 </div>
@@ -1424,10 +1498,49 @@ const state = {
   frame: "hour", filters: { cpu: true, mem: true, net: true, disk: true, load: true },
   theme: "light", lang: "ru", liveKey: "", nodeImages: {}, serverOpen: {},
   revealServers: false, deskNode: "",
+  lastId: "", apiKeys: [], apiNewKey: "", apiVault: "file", apiLoading: false, apiError: "",
 };
 const DICT = {
   en: {
     "Добавить": "Add",
+    "Хост Proxmox": "Proxmox host",
+    "Хостов пока нет": "No hosts yet",
+    "AI / API": "AI / API",
+    "Показать": "Show",
+    "Скрыть": "Hide",
+    "Сохранённый вход подставлен": "Saved login filled in",
+    "Сохранённый вход подставлен автоматически": "Saved login filled in automatically",
+    "файл с правами 600": "private file (600)",
+    "системное хранилище": "system keychain",
+    "Локальный REST API и MCP-сервер для ИИ-агентов (Claude, Codex, Cursor). Слушает только 127.0.0.1.": "Local REST API and MCP server for AI agents (Claude, Codex, Cursor). Listens on 127.0.0.1 only.",
+    "Ключи API": "API keys",
+    "Новый ключ (показывается один раз)": "New key (shown once)",
+    "Копировать": "Copy",
+    "Скопировано": "Copied",
+    "Название ключа": "Key name",
+    "Создать ключ": "Create key",
+    "Ключей пока нет.": "No keys yet.",
+    "Отозвать": "Revoke",
+    "Отозвать ключ": "Revoke key",
+    "Создан": "Created",
+    "Последний раз использован": "Last used",
+    "никогда": "never",
+    "Документация API": "API docs",
+    "OpenAPI JSON": "OpenAPI JSON",
+    "MCP для ИИ-клиентов": "MCP for AI clients",
+    "Укажите ключ в переменной PROXLIFE_API_KEY.": "Pass the key in the PROXLIFE_API_KEY environment variable.",
+    "Хранилище секретов": "Secret storage",
+    "Секрет подключения хранится в системном хранилище и подставляется в форму автоматически.": "The connection secret is stored in the system keychain and filled into the form automatically.",
+    "Секрет подключения хранится в файле с правами 600 и подставляется в форму автоматически.": "The connection secret is stored in a private file (600) and filled into the form automatically.",
+    "Вы уверены? Агенты с этим ключом потеряют доступ.": "Are you sure? Agents using this key will lose access.",
+    "Введите название ключа": "Enter a key name",
+    "Не удалось загрузить ключи": "Could not load keys",
+    "Ключ создан.": "Key created.",
+    "Показать пароль": "Show password",
+    "Скрыть пароль": "Hide password",
+    "Сохранённый вход": "Saved login",
+    "Показать": "Show",
+    "Скрыть": "Hide",
     "Тёмная тема": "Dark theme",
     "Светлая тема": "Light theme",
     "Тёмная": "Dark",
@@ -2739,14 +2852,33 @@ function textChosen() {
 }
 
 async function api(method, path, body) {
+  const headers = { "X-Proxlife-UI": "1" };
+  if (body) headers["Content-Type"] = "application/json";
   const response = await fetch(path, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "ошибка " + response.status);
   return data;
+}
+
+function openExternal(url) {
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.open_external) {
+    window.pywebview.api.open_external(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener");
+}
+
+function openAppWindow(url, width, height) {
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.open_popup) {
+    Promise.resolve(window.pywebview.api.open_popup(url, width, height)).catch(() => {});
+    return true;
+  }
+  const opened = window.open(url, "_blank", "popup,width=" + width + ",height=" + height);
+  return !!opened;
 }
 
 function bytes(value) {
@@ -3018,7 +3150,24 @@ function railKey() {
   return [state.lang, state.id || "", state.error || "", focus, rows, guests].join("\n");
 }
 
+function renderHostSelect() {
+  const sel = $("host-select");
+  if (!sel) return;
+  if (!state.connections.length) {
+    sel.replaceChildren(el("option", { value: "", text: t("Хостов пока нет") }));
+    sel.disabled = true;
+    return;
+  }
+  sel.disabled = false;
+  sel.replaceChildren(...state.connections.map((conn) => el("option", {
+    value: conn.id,
+    text: conn.name + " · " + conn.host + (conn.kind === "pbs" ? " (PBS)" : ""),
+  })));
+  sel.value = state.id || state.connections[0].id;
+}
+
 function renderRail() {
+  renderHostSelect();
   if (railDrag) return;
   const root = $("rail-list");
   const key = railKey();
@@ -3127,6 +3276,7 @@ function guestMenu(conn) {
 
 function renderEmpty() {
   stopConsole();
+  renderHostSelect();
   document.getElementById("app").classList.remove("desk");
   const col = $("machines");
   if (col) { col.hidden = true; col.replaceChildren(); }
@@ -6209,7 +6359,7 @@ function openConsoleWindow() {
     vmid: String(spec.vmid),
     name: (state.guestInfo && state.guestInfo.name) || spec.name || "",
   });
-  const opened = window.open("/?" + q.toString(), "_blank", "popup,width=1280,height=800");
+  const opened = openAppWindow("/?" + q.toString(), 1280, 800);
   if (!opened) toast(t("Окно не открылось"));
 }
 
@@ -6559,6 +6709,9 @@ function openGuest(guest) {
 async function openConn(id) {
   stopConsole();
   state.id = id;
+  state.lastId = id;
+  renderHostSelect();
+  api("POST", "/api/last-host", { id }).catch(() => {});
   state.serverOpen = readServerOpen();
   state.revealServers = true;
   state.deskNode = "";
@@ -7659,7 +7812,7 @@ function chooseUpload(node, storage, kinds, done) {
     kinds: kinds.join(","),
     token,
   });
-  const opened = window.open("/?" + q.toString(), "_blank", "popup,width=760,height=640");
+  const opened = openAppWindow("/?" + q.toString(), 760, 640);
   if (!opened) {
     toast(t("Окно не открылось"));
     return;
@@ -8575,6 +8728,30 @@ function setAuth(auth) {
   $("secret-name").textContent = t(auth === "token" ? "Секрет токена" : "Пароль");
 }
 
+function resetSecretView() {
+  const field = $("f-secret");
+  field.type = "password";
+  $("secret-toggle").textContent = t("Показать");
+  $("secret-saved").hidden = true;
+  $("secret-saved").textContent = "";
+}
+
+async function loadCredentials(id) {
+  resetSecretView();
+  try {
+    const creds = await api("GET", "/api/connections/" + encodeURIComponent(id) + "/credentials");
+    if (state.edit !== id) return;
+    if (creds.secret) {
+      $("f-secret").value = creds.secret;
+      $("secret-saved").hidden = false;
+      const where = creds.storage === "file" ? t("файл с правами 600") : t("системное хранилище");
+      $("secret-saved").textContent = t("Сохранённый вход подставлен") + " · " + where;
+    }
+  } catch (err) {
+    // Секрет недоступен — пользователь введёт его вручную.
+  }
+}
+
 function openNew() {
   state.edit = null;
   $("form-title").textContent = t("Новое подключение");
@@ -8582,6 +8759,7 @@ function openNew() {
   $("secret-hint").textContent = "";
   $("probe-result").textContent = "";
   $("form").reset();
+  resetSecretView();
   $("f-port").dataset.auto = "yes";
   setKind("cluster", false);
   setAuth("password");
@@ -8603,9 +8781,11 @@ function openEdit(conn) {
   $("f-user").value = conn.user;
   $("f-token").value = conn.token_name || "";
   $("f-secret").value = "";
+  resetSecretView();
   setKind(conn.kind, true);
   setAuth(conn.auth || "password");
   $("drawer").hidden = false;
+  loadCredentials(conn.id);
 }
 
 async function saveForm(event) {
@@ -8722,6 +8902,136 @@ document.addEventListener("contextmenu", (event) => {
 });
 $("about-open").onclick = () => { $("about").hidden = false; };
 $("about-close").onclick = () => { $("about").hidden = true; };
+$("host-select").addEventListener("change", (event) => {
+  const id = event.target.value;
+  if (id && id !== state.id) openConn(id);
+});
+$("secret-toggle").onclick = () => {
+  const field = $("f-secret");
+  const show = field.type === "password";
+  field.type = show ? "text" : "password";
+  $("secret-toggle").textContent = t(show ? "Скрыть" : "Показать");
+};
+$("api-open").onclick = () => { openApiPanel(); };
+$("api-close").onclick = () => { $("api-panel").hidden = true; };
+
+function copyText(text, okMessage) {
+  const done = () => toast(okMessage || "Скопировано");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    return;
+  }
+  fallbackCopy(text, done);
+}
+
+function fallbackCopy(text, done) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  try { document.execCommand("copy"); } catch (err) { /* ignore */ }
+  area.remove();
+  done();
+}
+
+function keyWhen(ts) {
+  if (!ts) return t("никогда");
+  return new Date(Number(ts) * 1000).toLocaleString();
+}
+
+async function openApiPanel() {
+  $("api-panel").hidden = false;
+  state.apiNewKey = "";
+  state.apiError = "";
+  await refreshApiKeys();
+}
+
+async function refreshApiKeys() {
+  state.apiLoading = true;
+  renderApiPanel();
+  try {
+    const data = await api("GET", "/api/api-keys");
+    state.apiKeys = data.keys || [];
+    state.apiVault = data.vault || state.apiVault;
+    state.apiError = "";
+  } catch (err) {
+    state.apiError = err.message;
+  }
+  state.apiLoading = false;
+  renderApiPanel();
+}
+
+async function createApiKey() {
+  const input = $("api-key-name");
+  const name = input ? input.value.trim() : "";
+  if (!name) { toast("Введите название ключа"); return; }
+  try {
+    const made = await api("POST", "/api/api-keys", { name });
+    state.apiNewKey = made.key || "";
+    state.apiError = "";
+    await refreshApiKeys();
+    toast("Ключ создан.");
+  } catch (err) {
+    state.apiError = err.message;
+    renderApiPanel();
+  }
+}
+
+async function revokeApiKey(id, name) {
+  const yes = await ask({ title: "Отозвать ключ", text: (name || "") + " — " + t("Вы уверены? Агенты с этим ключом потеряют доступ."), ok: "Отозвать" });
+  if (!yes) return;
+  try {
+    await api("DELETE", "/api/api-keys/" + encodeURIComponent(id));
+    if (state.apiKeys.some((key) => key.id === id)) state.apiKeys = state.apiKeys.filter((key) => key.id !== id);
+    renderApiPanel();
+  } catch (err) {
+    state.apiError = err.message;
+    renderApiPanel();
+  }
+}
+
+function renderApiPanel() {
+  const body = $("api-body");
+  if (!body) return;
+  const base = location.origin + "/api/v1";
+  const nodes = [];
+  nodes.push(el("p", { i18n: "Локальный REST API и MCP-сервер для ИИ-агентов (Claude, Codex, Cursor). Слушает только 127.0.0.1." }));
+  nodes.push(el("pre", { text: "REST: " + base + "\nMCP:  PROXLIFE_API_KEY=plx_... python -m proxmox_desk.mcp_server\n      PROXLIFE_API_KEY=plx_... ProxLife --mcp" }));
+  nodes.push(el("div", { class: "api-links" }, [
+    el("button", { class: "btn", type: "button", i18n: "Документация API", onclick: () => openExternal(base + "/docs") }),
+    el("button", { class: "btn", type: "button", i18n: "OpenAPI JSON", onclick: () => openExternal(base + "/openapi.json") }),
+  ]));
+  nodes.push(el("p", { class: "hint", i18n: state.apiVault === "file"
+    ? "Секрет подключения хранится в файле с правами 600 и подставляется в форму автоматически."
+    : "Секрет подключения хранится в системном хранилище и подставляется в форму автоматически." }));
+  if (state.apiNewKey) {
+    const key = state.apiNewKey;
+    nodes.push(el("h3", { i18n: "Новый ключ (показывается один раз)" }));
+    nodes.push(el("div", { class: "key-box" }, [
+      el("code", { text: key }),
+      el("button", { class: "btn primary", type: "button", i18n: "Копировать", onclick: () => copyText(key, "Скопировано") }),
+    ]));
+  }
+  if (state.apiError) nodes.push(el("p", { class: "error", text: t(state.apiError) }));
+  nodes.push(el("h3", { i18n: "Ключи API" }));
+  nodes.push(el("div", { class: "key-form" }, [
+    el("input", { id: "api-key-name", type: "text", maxlength: "60", placeholder: t("Название ключа"), autocomplete: "off" }),
+    el("button", { class: "btn primary", type: "button", i18n: "Создать ключ", onclick: createApiKey }),
+  ]));
+  if (!state.apiKeys.length) nodes.push(el("p", { class: "hint", i18n: "Ключей пока нет." }));
+  for (const key of state.apiKeys) {
+    nodes.push(el("div", { class: "key-row" }, [
+      el("div", {}, [
+        el("b", { text: key.name }),
+        el("small", { text: key.prefix + "… · " + t("Создан") + ": " + keyWhen(key.created) + " · " + t("Последний раз использован") + ": " + keyWhen(key.last_used) }),
+      ]),
+      el("button", { class: "btn", type: "button", i18n: "Отозвать", onclick: () => revokeApiKey(key.id, key.name) }),
+    ]));
+  }
+  body.replaceChildren(...nodes);
+}
 bindSplits();
 
 function renderPop(spec) {
@@ -8981,10 +9291,13 @@ async function boot() {
     const meta = await api("GET", "/api/meta");
     applyTheme(meta.theme || state.theme, false);
     applyLang(meta.lang, false);
+    state.lastId = meta.last_id || "";
+    state.apiVault = meta.vault || "file";
     state.connections = (await api("GET", "/api/connections")).connections;
   } catch (err) {
     state.error = err.message;
   }
+  renderHostSelect();
   if (popped) {
     const guest = params.get("guest");
     const spec = {
@@ -9018,8 +9331,10 @@ async function boot() {
   window.addEventListener("focus", drainUploads);
   drainUploads();
   renderRail();
-  if (state.connections.length) await openConn(state.connections[0].id);
-  else renderEmpty();
+  if (state.connections.length) {
+    const wanted = state.connections.some((conn) => conn.id === state.lastId) ? state.lastId : state.connections[0].id;
+    await openConn(wanted);
+  } else renderEmpty();
 }
 boot();
 </script>

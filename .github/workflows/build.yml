@@ -1,0 +1,93 @@
+name: Build desktop apps
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-desktop.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests
+      - name: Build DMG
+        run: PYTHON=python bash ./build-macos.sh
+      - name: Smoke test packaged app
+        run: |
+          "./dist/ProxLife.app/Contents/MacOS/ProxLife" --version
+          "./dist/ProxLife.app/Contents/MacOS/ProxLife" --server --port 18765 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18765/api/v1/health >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:18765/api/v1/health
+          kill $pid || true
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProxLife-macOS-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-desktop.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          ./build-windows.ps1
+          $ver = python -c "import proxmox_desk; print(proxmox_desk.__version__)"
+          .\dist\ProxLife.exe --version
+          .\dist\ProxLife-mcp.exe --list-tools > $null
+          Compress-Archive -Path "dist\ProxLife.exe","dist\ProxLife-mcp.exe" -DestinationPath "dist\ProxLife-$ver-Windows-x64.zip" -Force
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProxLife-Windows-x64
+          path: dist/ProxLife-*-Windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

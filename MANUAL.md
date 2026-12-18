@@ -1,17 +1,20 @@
 # Proxlife
 
-Local desk for Proxmox VE and Proxmox Backup. Version 1.4.0. No default addresses. A cluster, a single server, and a Backup server are added by hand.
+Local desk for Proxmox VE and Proxmox Backup. Version 1.5.0. No default addresses. A cluster, a single server, and a Backup server are added by hand.
 
 Proxlife listens only on `127.0.0.1`. It does not open a port on the LAN or the internet. It talks to Proxmox from this computer, at the address on the connection card.
 
 ## Folder
 
 - `start.sh` starts the program
-- `build-deb.sh` builds `dist/proxlife_1.4.0-1_all.deb`
+- `build-deb.sh` builds `dist/proxlife_1.5.0-1_all.deb`
+- `build-macos.sh` builds `dist/ProxLife.app` and the macOS DMG (pywebview/WKWebView)
+- `build-windows.ps1` builds `dist/ProxLife.exe` and `dist/ProxLife-mcp.exe`
 - `install-desktop.sh` adds a menu entry
 - `proxmox_desk/` is the program. The window is `window.py`
+- `proxmox_desk/agent_api.py` is the local AI-agent REST API; `mcp_server.py` is the MCP stdio server
 - `static/` holds the page, the Proxlife icon, noVNC, and xterm
-- `tests/test_desk.py` checks the program with no live Proxmox
+- `tests/` checks the program with no live Proxmox
 - `README.md` is the short note. This file is the full manual
 
 Passwords are not written into the project folder.
@@ -30,7 +33,7 @@ Package:
 
 ```bash
 ./build-deb.sh
-sudo apt install ./dist/proxlife_1.4.0-1_all.deb
+sudo apt install ./dist/proxlife_1.5.0-1_all.deb
 ```
 
 Menu item: Proxlife. Remove: `sudo apt remove proxlife`.
@@ -55,11 +58,19 @@ Menu entry:
 
 The icon goes to `~/.local/share/icons/hicolor`. The desktop file goes to `~/.local/share/applications/proxmox-desk.desktop`.
 
+## macOS and Windows
+
+macOS and Windows use the same local server and the same page, shown in a native WebKit (macOS) or WebView2 (Windows) window through pywebview. Python 3.10+ and `pip install -r requirements-desktop.txt` are needed to build from source.
+
+On macOS, data lives in `~/Library/Application Support/ProxLife/connections.json` and cache in `~/Library/Caches/ProxLife/`. On Windows, data stays in `%APPDATA%\proxmox-desk\connections.json`. On Linux, `$XDG_DATA_HOME/proxmox-desk/connections.json`.
+
+`--server` runs without a window for agents and scripts; `--browser` opens the page in the default browser; `--port N` picks a port. The running app writes its address to `runtime.json` in the data folder.
+
 ## Passwords and tokens
 
-File `~/.local/share/proxmox-desk/connections.json`. Directory mode `700`, file mode `600`. If `XDG_DATA_HOME` is set, the file is there.
+Passwords and token secrets are kept in the OS keychain: macOS Keychain, Windows Credential Manager, or Linux `secret-tool` when installed. If no keychain is available, they fall back to `connections.json` (directory `700`, file `600`). Set `PROXLIFE_VAULT=file` to always use the file. The connection metadata (name, address, user) is in `connections.json`.
 
-The secret is not returned to the UI. On edit, an empty secret field keeps the old secret. `connections.lock` beside the file stops two writes from mixing. Theme and language are in the same json.
+The secret is never listed in `/api/connections`. Opening Edit connection asks the local server for the saved secret (`GET /api/connections/<id>/credentials`, allowed only with the `X-Proxlife-UI: 1` header and a localhost Host header) and fills the form automatically; Show / Hide toggles visibility. An empty secret field on save keeps the old secret. `connections.lock` beside the file stops two writes from mixing. Theme, language and the last selected host are in the same json.
 
 ## Connections
 
@@ -78,6 +89,14 @@ A Proxmox certificate is usually self-signed, so the TLS check stays off until i
 Six dots on the left of a card are the drag handle. Up and down on those dots move the card from the keyboard. The pencil opens edit. Under a selected VE server its guests drop out: name, VM or CT, id, status dot.
 
 Light and dark theme, languages RU, EN, UA: bottom left. The choice is saved.
+
+The Proxmox host dropdown at the top of the sidebar switches between all saved connections and remembers the last one. The sidebar list below it still works as before.
+
+## AI / API
+
+The AI / API button in the sidebar opens API keys for local AI agents (Claude, Codex, Cursor) and links to the REST docs. Keys start with `plx_`, are shown once and stored hashed. The REST API is under `http://127.0.0.1:<port>/api/v1/` and requires `Authorization: Bearer plx_...` or `X-API-Key`. It lists hosts, reads overviews, lists guests, starts/stops/reboots/suspends/resumes guests, creates VMs and containers, takes/rolls back/deletes snapshots, migrates, runs vzdump backups, edits config, reads tasks and backups, and exposes `POST /act` for any desktop operation. Every call is written to `api-audit.jsonl` with secrets redacted.
+
+`GET /api/v1/docs` is the HTML reference and `GET /api/v1/openapi.json` is the OpenAPI spec. `--mcp` starts the MCP stdio server (`python -m proxmox_desk.mcp_server` from a checkout, `ProxLife-mcp.exe` on Windows). Set `PROXLIFE_API_KEY` for the MCP server; it finds the running app through `runtime.json` or `PROXLIFE_URL`.
 
 ## VE screen
 
@@ -170,5 +189,5 @@ With no GTK or no WebKit the window is not built. The terminal prints the page a
 Checks with no live server, from the project directory:
 
 ```bash
-python3 -m unittest tests.test_desk
+python3 -m unittest discover -s tests
 ```
