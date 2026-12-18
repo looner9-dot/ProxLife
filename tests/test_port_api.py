@@ -157,7 +157,7 @@ class PathTests(unittest.TestCase):
         self.assertEqual(data_dir("nt", {"APPDATA": "/tmp/roam"}, home=home), Path("/tmp/roam") / "proxmox-desk")
         self.assertEqual(cache_dir("nt", {"LOCALAPPDATA": "/tmp/local"}, home=home), Path("/tmp/local") / "ProxLife" / "Cache")
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.dict(os.environ, {"HOME": tmp}):
+            with mock.patch("pathlib.Path.home", return_value=Path(tmp)):
                 self.assertEqual(default_path("darwin"), Path(tmp) / "Library" / "Application Support" / "ProxLife" / "connections.json")
 
     def test_mac_does_not_force_browser_and_loopback_host_check(self):

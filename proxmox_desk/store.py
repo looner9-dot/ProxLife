@@ -38,14 +38,13 @@ class StoreError(Exception):
 
 
 def default_path(platform: str | None = None) -> Path:
-    if platform is None:
-        if sys.platform == "darwin":
-            current = data_dir("darwin") / "connections.json"
-            legacy = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "proxmox-desk" / "connections.json"
-            if not current.exists() and legacy.exists():
-                return legacy
-            return current
-        return data_dir() / "connections.json"
+    is_mac = sys.platform == "darwin" if platform is None else platform == "darwin"
+    if is_mac:
+        current = data_dir("darwin") / "connections.json"
+        legacy = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))) / "proxmox-desk" / "connections.json"
+        if not current.exists() and legacy.exists():
+            return legacy
+        return current
     return data_dir(platform) / "connections.json"
 
 

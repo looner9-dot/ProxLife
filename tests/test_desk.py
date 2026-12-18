@@ -431,7 +431,8 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(created["host"], "10.0.0.5")
             self.assertEqual(created["port"], 8006)
             mode = stat.S_IMODE(os.stat(store.path).st_mode)
-            self.assertEqual(mode, 0o600)
+            if os.name != "nt":
+                self.assertEqual(mode, 0o600)
             updated = store.update(created["id"], {"name": "Дом 2", "secret": ""})
             self.assertEqual(updated["name"], "Дом 2")
             self.assertEqual(store.get(created["id"])["secret"], "super-secret")
@@ -1588,6 +1589,7 @@ class LocalFileTests(unittest.TestCase):
         clear_upload("tok")
         self.assertEqual(upload_progress("tok"), (0, 0))
 
+    @unittest.skipIf(os.name == "nt", "needs POSIX pipes and symlinks")
     def test_listing_skips_hidden_and_blocked_places(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1742,7 +1744,8 @@ class UploadParseTests(unittest.TestCase):
             self.assertEqual(parsed["filename"], "debian.iso")
             self.assertEqual(parsed["size"], len(payload))
             self.assertEqual(Path(parsed["path"]).read_bytes(), payload)
-            self.assertEqual(stat.S_IMODE(os.stat(parsed["path"]).st_mode), 0o600)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(os.stat(parsed["path"]).st_mode), 0o600)
 
 
 class NetworkTests(unittest.TestCase):
