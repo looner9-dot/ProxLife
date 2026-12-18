@@ -16,9 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Apple Silicon (arm64) DMG is built locally with ./build-macos.sh and attached
+        # to the release, because hosted macos-15 arm64 runners are often capacity-queued.
         include:
-          - runner: macos-15
-            arch: arm64
           - runner: macos-15-intel
             arch: x86_64
     steps:
