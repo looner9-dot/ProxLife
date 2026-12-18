@@ -3,9 +3,9 @@
 $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 
-$py = "py"
+$py = "python"
 if (Test-Path ".venv\Scripts\python.exe") { $py = ".\.venv\Scripts\python.exe" }
-elseif (-not (Get-Command py -ErrorAction SilentlyContinue)) { $py = "python" }
+elseif (-not (Get-Command python -ErrorAction SilentlyContinue)) { $py = "py" }
 
 $root = (Get-Location).Path
 $ver = & $py -c "import proxmox_desk; print(proxmox_desk.__version__)"
